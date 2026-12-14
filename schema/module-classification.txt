@@ -637,6 +637,7 @@ go server/internal/netshape core
 go server/internal/node core
 go server/internal/node/clipshare core
 go server/internal/node/diskmap core
+go server/internal/node/displays core
 go server/internal/node/engineport core
 go server/internal/node/hookreceipt core
 go server/internal/node/hubwatch core
@@ -654,6 +655,7 @@ go server/internal/node/readonlyguard core
 go server/internal/node/runtimeextras core
 go server/internal/node/screenport core
 go server/internal/node/sessionsearch core
+go server/internal/node/tailcatnode core
 go server/internal/node/transcripttail core
 go server/internal/nodeclient core
 go server/internal/nodecmd core
