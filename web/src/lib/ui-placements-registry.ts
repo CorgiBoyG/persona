@@ -95,7 +95,7 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
   ],
   "agents.row-menu": [
     {
-      ...items("core/agents.row-menu", "core/agents.row-seen", "core/agents.row-attach", "core/agents.row-open-spatial",
+      ...items("core/agents.row-menu", "core/agents.row-seen", "core/agents.row-promote-unread", "core/agents.row-attach", "core/agents.row-open-spatial",
         "core/agents.row-open-split", "core/agents.row-pin", "core/agents.row-rename", "core/agents.row-mute",
         "core/agents.row-hand-off", "core/agents.row-link-todo", "core/agents.row-unlink-todo", "core/agents.row-move-direction",
         "core/agents.row-copy-folder", "core/agents.row-copy-resume", "core/agents.row-archive", "core/agents.row-close", "core/agents.row-delete"),
@@ -251,7 +251,7 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
         "core/conversation.direction-handoff",
         "core/conversation.chat-width",
       ),
-      migratedHosts: ["web/src/views/chat/ChatHeaderActions.tsx"],
+      migratedHosts: ["web/src/views/shell/chat/ChatHeaderActions.tsx"],
     },
   ],
   "conversation.interactive-cards": [
@@ -266,7 +266,7 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
         "core/message.use-as-context", "core/message.rewind-conversation", "core/message.rewind-code",
         "core/message.rewind-fork", "core/message.delete"),
       migratedHosts: [
-        "web/src/views/chat/MessageActions.tsx",
+        "web/src/views/shell/chat/MessageActions.tsx",
         "web/src/views/shell/chat/ReplyBar.tsx",
         "web/src/views/chat/ReplyTranslationButton.tsx",
       ],
@@ -285,7 +285,7 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
       ...items("core/message.more",
         "core/message.read-side-threads", "core/message.send-to-parent", "core/message.promote-side-question",
         "core/message.publish-review", "core/message.pick-for-forward"),
-      migratedHosts: ["web/src/views/chat/MessageActions.tsx"],
+      migratedHosts: ["web/src/views/shell/chat/MessageActions.tsx"],
       pendingEntries: ["core/message.edit-comment", "core/message.remove-comment", "core/message.jump-to-comment"],
     },
   ],
@@ -402,7 +402,7 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
   "inbox.detail-toolbar-and-reply": [
     {
       ...items("core/inbox.detail-toolbar", "core/inbox.link-task", "core/inbox.create-todo", "core/inbox.open-source",
-        "core/inbox.hand-off", "core/inbox.detail-status", "core/inbox.reply-quote"),
+        "core/inbox.hand-off", "core/inbox.detail-status", "core/inbox.reply-quote", "core/inbox.handoff-images"),
       pendingEntries: ["core/inbox.knowledge", "core/inbox.reply-attachment", "core/inbox.reply-mention"],
       migratedHosts: [
         "web/src/views/inbox/InboxBar.tsx",

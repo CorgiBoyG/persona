@@ -16,7 +16,7 @@ import { useHiddenNavPages, useSyncedSidebarVisibility } from "../lib/sidebar-di
 import { useStartPageCheck } from "../lib/start-page";
 import { useExtensionSlot } from "../lib/extension-slots";
 import type { UIPlace } from "../lib/extension-ui-slots";
-import { toneOf } from "../lib/extension-ui-presentation";
+import { toneOf } from "../lib/extension-tone";
 import { colorOf, hue, type UIColor } from "../lib/extension-ui-colors";
 import { BUILTIN_PAGE_COLORS, useSidebarIconMode } from "../lib/sidebar-icons";
 import { BADGE_TONE, navIcon, pageRoute } from "./extensions/ExtensionSlots";
@@ -374,7 +374,17 @@ function glideStore() {
 
 function GlideHighlight({ box }: { box: ReturnType<typeof glideStore> }) {
   const { at, on, snap } = useSyncExternalStore(box.subscribe, box.get, box.get);
-  return <span aria-hidden data-glide className="pointer-events-none absolute rounded-row bg-hover" style={glideStyle(at, on, EASE, snap)} />;
+  return (
+    <span
+      aria-hidden
+      data-glide
+      className="pointer-events-none absolute rounded-row bg-hover"
+      style={glideStyle(at, on, EASE, snap)}
+      onTransitionEnd={(e) => {
+        if (e.propertyName === "opacity") box.set((b) => (!b.on && b.at ? { at: null, on: false } : b));
+      }}
+    />
+  );
 }
 
 /** Shared gliding highlight + row registration + scroll-to-row coordination for both Sidebar and SidebarDerived.
@@ -431,7 +441,8 @@ export function useSidebarGlide(
       next = glideBox(el.getBoundingClientRect(), clips, host.getBoundingClientRect(), host.scrollTop);
     }
     // only a real move updates; snap into position when revealing from hidden instead of sliding from a stale row
-    box.set((b) => (next ? (b.on && sameBox(b.at, next) ? b : { at: next, on: true, snap: !b.on }) : b.on ? { at: b.at, on: false } : b));
+    // clear stale horizontal bounds once hidden so narrowing the sidebar never leaves an invisible wide box behind
+    box.set((b) => (next ? (b.on && sameBox(b.at, next) ? b : { at: next, on: true, snap: !b.on }) : b.on ? { at: b.at, on: false } : b.at ? { at: null, on: false } : b));
   };
 
   const tryReveal = useRef(() => {});

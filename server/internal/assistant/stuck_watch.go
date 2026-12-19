@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/assistant/stallpolicy"
+	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	taskprojection "github.com/nwverse/persona/server/internal/assistant/task/projection"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -278,7 +279,7 @@ func stuckOf(t Todo, agents []proto.Session, starting bool, progressAt, now time
 }
 
 func stuckDetail(t Todo, c stuckCase, retries *startAutoRetries, agents []proto.Session, proven map[[2]string]bool) string {
-	detail := supervisequeue.StuckTaskDetail(c.cause, c.minutes, clip(oneLine(t.StartError), proto.CodedStartErrorMax), autoRetrySummary(retries))
+	detail := supervisequeue.StuckTaskDetail(c.cause, c.minutes, startfailure.FormatStoredReason(t.StartError), autoRetrySummary(retries))
 	if c.cause == stuckStopped {
 		if holders := taskSettleHolders(t, agents, proven, nil); holders != "" {
 			detail += "; settle held by: " + holders
@@ -480,7 +481,7 @@ func (s *Service) stuckWatch(ctx context.Context, now time.Time, reads *stuckWat
 					continue // the next pass takes it
 				}
 				woke++
-				detail := cmp.Or(c.detail, stuckDetail(t, c, retries[t.ID], f.agents, s.provenClosedSet(f.agents)))
+				detail := cmp.Or(c.detail, stuckDetail(t, c, retries[t.ID], f.agents, s.roundProofs(ctx, t, f.agents).ProvenSet(f.agents)))
 				inc = &stuckIncident{Key: c.key, Cause: c.cause, Supervisor: f.sup, WokeAt: now.UTC(), Detail: detail}
 				if watchstall.IsCause(c.cause) {
 					inc.EscalateAfterSeconds = int(watchstall.EscalateDuration(s.settings(ctx).Settings) / time.Second)

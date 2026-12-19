@@ -16,6 +16,18 @@ import (
 // saveTimeout bounds a best-effort settings write, matching the previous books' five-second timeout.
 const saveTimeout = 5 * time.Second
 
+// loadTimeout bounds the one-time first read of a settings book while the service mutex is held. The pre-domain Just
+// me book bounded this read at five seconds (modules/recording/meeting_justme.go justMeLocked); a stalled settings
+// store must not block the hot reads indefinitely. The other two books get the same bound so no first load can hang
+// the mutex.
+const loadTimeout = 5 * time.Second
+
+// loadContext derives a bounded context for a first settings read from the caller's context. The bound is a field so
+// tests can shorten the real timer; production always uses loadTimeout.
+func (s *Service) loadContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(ctx, s.loadTimeout)
+}
+
 // Service is the resident meeting-session hot-state book. It owns the three settings maps and their lazy load and
 // sweep. Every field is unexported; the zero Service is not usable, and NewService is the only constructor.
 type Service struct {
@@ -26,6 +38,9 @@ type Service struct {
 	sameMachine      func(a, b string) bool
 	onSaveError      func(error)
 
+	// loadTimeout bounds a first settings read; NewService sets it to loadTimeout.
+	loadTimeout time.Duration
+
 	mu sync.Mutex
 
 	turnsLoaded bool
@@ -35,6 +50,17 @@ type Service struct {
 	turns  map[string]*meetingsessionwire.TurnRecord
 	justMe map[string]*meetingsessionwire.JustMeRecord
 	guests map[string]*meetingsessionwire.GuestRecord
+
+	// captures is the in-memory one-way projection of active capture sources, keyed by domain id. It is never
+	// persisted: the capture port's authoritative lists and lifecycle events rebuild it. captureRev is the monotonic
+	// revision assigned to every projection change.
+	captures   map[meetingsessionwire.DomainID]*meetingsessionwire.CaptureProjection
+	captureRev int64
+
+	// captureArtifacts records the stable artifact numbers already counted per domain. UpsertArtifact's bool is a
+	// material-change flag rather than a creation flag, so this set keeps repeated edits of one artifact from
+	// inflating ArtifactCount. It is aligned with each authoritative LiveSnapshot and dropped with the projection.
+	captureArtifacts map[meetingsessionwire.DomainID]map[int]struct{}
 }
 
 // NewService builds the resident book over store. A nil store keeps the marks in memory only (the previous books
@@ -43,8 +69,11 @@ func NewService(store SettingsStore, options ...Option) *Service {
 	s := &Service{
 		store:            store,
 		clock:            systemClock{},
+		loadTimeout:      loadTimeout,
 		canonicalMachine: func(machine string) string { return machine },
 		sameMachine:      func(a, b string) bool { return a == b },
+		captures:         map[meetingsessionwire.DomainID]*meetingsessionwire.CaptureProjection{},
+		captureArtifacts: map[meetingsessionwire.DomainID]map[int]struct{}{},
 	}
 	for _, option := range options {
 		option(s)
@@ -65,7 +94,9 @@ func (s *Service) loadTurnsLocked(ctx context.Context) error {
 	if !s.turnsLoaded {
 		m := map[string]*meetingsessionwire.TurnRecord{}
 		if s.store != nil {
-			if _, err := s.store.Setting(ctx, TurnsKey, &m); err != nil {
+			readCtx, cancel := s.loadContext(ctx)
+			defer cancel()
+			if _, err := s.store.Setting(readCtx, TurnsKey, &m); err != nil {
 				return fmt.Errorf("meeting turns unreadable: %w", err)
 			}
 		}
@@ -85,7 +116,9 @@ func (s *Service) loadJustMeLocked(ctx context.Context) error {
 	if !s.justLoaded {
 		m := map[string]*meetingsessionwire.JustMeRecord{}
 		if s.store != nil {
-			if _, err := s.store.Setting(ctx, JustMeKey, &m); err != nil {
+			readCtx, cancel := s.loadContext(ctx)
+			defer cancel()
+			if _, err := s.store.Setting(readCtx, JustMeKey, &m); err != nil {
 				return fmt.Errorf("just me turns unreadable: %w", err)
 			}
 		}
@@ -106,7 +139,9 @@ func (s *Service) loadGuestsLocked(ctx context.Context) error {
 	}
 	m := map[string]*meetingsessionwire.GuestRecord{}
 	if s.store != nil {
-		if _, err := s.store.Setting(ctx, GuestsKey, &m); err != nil {
+		readCtx, cancel := s.loadContext(ctx)
+		defer cancel()
+		if _, err := s.store.Setting(readCtx, GuestsKey, &m); err != nil {
 			return fmt.Errorf("guest conversations unreadable: %w", err)
 		}
 	}
