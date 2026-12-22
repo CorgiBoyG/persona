@@ -31,7 +31,7 @@ func (s *Recordings) putKBRecording(store transcriptionStore, id string, u recor
 		// Whether hub transcription is ready is read under the knowledge base's locks (the first upload naming the
 		// hub), as it stands: probed here first, and waited for while no answer stands (the choice just changed),
 		// so a probe in flight never makes a ready hub look unavailable.
-		s.transcriptionReadyAwait()
+		s.h.TranscriptionReadyAwait()
 	}
 	put, err := store.writers.PutRecording(id, u, time.Now())
 	if err != nil {
@@ -271,7 +271,7 @@ func (c capturePort) LiveSnapshot(ctx context.Context, id string) (recordingwire
 		}
 	}
 	if rec.MinutesState == recordingwire.MinutesReady {
-		if m, merr := e.RecordingCore().ReadMinutes(rec.ID); merr == nil && m != nil {
+		if m, merr := writers.ReadMinutesDoc(e.RecordingCore().KBDoc(), rec.ID); merr == nil && m != nil {
 			cp := *m
 			snap.Minutes = &cp
 		}
@@ -938,11 +938,7 @@ func (f *captureFeed) SetCanSpeak(canSpeak bool) {
 		return
 	}
 	if run.setCanSpeak(peer, canSpeak) {
-		s.event(context.WithoutCancel(s.runCtx()), map[string]any{
-			"type":         "meeting_live",
-			"recording_id": rid,
-			"changed":      []string{recordingwire.PartRoom},
-		})
+		run.roomChanged(true)
 		s.meetingKick(rid) // the room is told whether it may be heard (roomRole)
 	}
 }
@@ -957,11 +953,7 @@ func (f *captureFeed) SetSpeakUnavailable(why recordingwire.SpeakUnavailable) {
 		return
 	}
 	if run.setSpeakUnavailable(peer, why) {
-		s.event(context.WithoutCancel(s.runCtx()), map[string]any{
-			"type":         "meeting_live",
-			"recording_id": rid,
-			"changed":      []string{recordingwire.PartRoom},
-		})
+		run.roomChanged(true)
 		s.meetingKick(rid) // the room is told whether it may be heard (roomRole)
 	}
 }

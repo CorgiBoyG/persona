@@ -34,6 +34,7 @@ const {
   resolveNewAgentPermissionModes,
   sentNewAgentPermissionMode,
   supportsFirstMessageAttachments,
+  supportsFirstMessageDirectStart,
   usableProjectFolder,
   validAbsoluteFolder
 }=await import('../entry/src/main/ets/core/NewAgentStart.ts');
@@ -105,8 +106,12 @@ test('compact sidebar rows, glyphs and their hit targets share the interface sca
   assert.match(places,/ForEach\(this\.arrangedSpaces\('drawer'\)/);
   assert.match(places,/if \(!this\.wide\(\)\) this\.drawerDivider\(\)/);
   assert.match(shell,/available = this\.wide\(\) \|\| this\.mergedPhone\(\)[\s\S]*?'devices'/);
-  assert.match(places,/SymbolGlyph\(this\.spaceSymbol\(kind\)\)[^\n]*this\.drawerMetric\(24\)/);
-  assert.ok(places.includes('constraintSize({minHeight:this.drawerMetric(44)})'));
+  assert.match(places,/ShellDrawerLabel\(\{ symbol: this\.spaceSymbol\(kind\)[^]*?fontScale: this\.environment\.fontScale/);
+  const navigation=readFileSync(new URL('../entry/src/main/ets/components/ShellNavigationHost.ets', import.meta.url), 'utf8');
+  const label=navigation.slice(navigation.indexOf('export struct ShellDrawerLabel'),navigation.indexOf('export struct ShellAssistantLabel'));
+  assert.match(label,/PhoneStyle\.sidebarMetric\(points,this\.fontScale\)/);
+  assert.match(label,/SymbolGlyph\(this\.symbol\)[^\n]*this\.drawerMetric\(24\)/);
+  assert.ok(label.includes('constraintSize({minHeight:this.drawerMetric(44)})'));
 });
 
 test('All Chats leaves the presenting drawer in place until a conversation is selected', () => {
@@ -122,6 +127,23 @@ test('All Chats leaves the presenting drawer in place until a conversation is se
     assert.equal(host.spacesShown,false);
   }
   assert.match(shell,/private openPickedChat\([^}]+this\.spacesShown = false; this\.drawerSearching = false; this\.chatSearchShown = false/);
+});
+
+test('New Agent promptOptional honors omitempty and never defers to the Codex descriptor', () => {
+  const shell = readFileSync(new URL('../entry/src/main/ets/pages/Index.ets', import.meta.url), 'utf8');
+  const promptMethod = shell.match(/private promptOptional\(\): boolean \{([\s\S]*?)\n  \}/)[1];
+  // The chosen launcher is read once and the explicit value stays authoritative.
+  assert.match(promptMethod, /const choice = this\.chosenLauncher\(\)/);
+  assert.match(promptMethod, /if \(Wire\.has\(choice, 'prompt_optional'\)\) return Wire\.bool\(choice, 'prompt_optional'\)/);
+  // The family descriptor fallback is gone from the page: absence must not grant Codex.
+  assert.doesNotMatch(promptMethod, /supportsFirstMessageDirectStart/);
+  assert.doesNotMatch(promptMethod, /first_message_direct_start/);
+  // The agent identity fallback still lets non-Codex launchers start with an empty draft.
+  assert.match(promptMethod, /const agent = Wire\.text\(choice,'agent'\)/);
+  // The meta parser reads the omitempty bool directly (absent and false are both false).
+  const metaMethod = shell.match(/private newAgentLauncherMeta\(\): NewAgentLauncherMeta \| undefined \{([\s\S]*?)\n  \}/)[1];
+  assert.match(metaMethod, /promptOptional: Wire\.bool\(chosen, 'prompt_optional'\)/);
+  assert.doesNotMatch(metaMethod, /Wire\.has\(chosen, 'prompt_optional'\)/);
 });
 
 test('the sidebar and full list use the same source and state marks', () => {
@@ -304,11 +326,31 @@ for (const name of required) {
 const nativeFormDependencies = { Wire, LaunchChoice, RecentAgentSetup, rememberAgentSetup, recentLaunchDirectories, providerStartModes, builtinLauncherTitle,
   normalizeDirectoryInput, usableProjectFolder, validAbsoluteFolder, resolveDefaultAgentFolder,
   resolveNewAgentPermissionModes, sentNewAgentPermissionMode, newAgentPermissionDetailKey,
-  supportsFirstMessageAttachments, buildFirstMessageText, normalizeSubmittedDirectory, resolveAgentStartBlocker,
+  supportsFirstMessageAttachments, supportsFirstMessageDirectStart, buildFirstMessageText, normalizeSubmittedDirectory, resolveAgentStartBlocker,
   tr: key => ({ flow_start_model_terminal_hint:'{about} /model', phone_start_configured_model:'Model Settings: {model}',
     phone_start_typed_model_id:'Typed model ID: {id}' }[key] ?? key) };
 const NativeAgentForm = new Function(...Object.keys(nativeFormDependencies), 'return ' + stripTypeScriptTypes(
   'class NativeAgentForm {\n' + [...required].map(name => formMethods.get(name)).join('\n') + '\n}'))(...Object.values(nativeFormDependencies));
+
+test('real Index.promptOptional blocks a blank Codex App start despite the Codex descriptor', () => {
+  const form = Object.assign(new NativeAgentForm(), {
+    launcher: '', defaultLauncherName: 'codex-app',
+    launcherData: [
+      // codex-app omits prompt_optional (omitempty) but its family descriptor advertises direct start.
+      { name: 'codex-app', agent: 'codex', driver: { family: 'codex', behaviors: { first_message_direct_start: true } } },
+      // The terminal Codex launcher explicitly opts in.
+      { name: 'codex', agent: 'codex', prompt_optional: true },
+      // An ordinary non-Codex launcher must stay allowed.
+      { name: 'claude', agent: 'claude' }
+    ]
+  });
+  assert.equal(typeof form.promptOptional, 'function');
+  assert.equal(form.promptOptional(), false);
+  form.defaultLauncherName = 'codex';
+  assert.equal(form.promptOptional(), true);
+  form.defaultLauncherName = 'claude';
+  assert.equal(form.promptOptional(), true);
+});
 
 test('Other Model keeps an unlisted ID on cancel and confirms one valid model to the current form after dismissal', async () => {
   const {modelIDProblem}=await import('../entry/src/main/ets/models/ModelID.ets');
@@ -695,51 +737,50 @@ test('the assistant popover rechecks roster membership and opens an installation
   assert.deepEqual(calls,[['installed','owner']]);assert.equal(routes.length,1);
 });
 
+// Exercise the real observed drawer, substituting only the native animation and haptic effects.
+const phoneSource = readFileSync(new URL('../entry/src/main/ets/models/ShellPhoneNavigation.ets', import.meta.url), 'utf8');
+const phoneClass = phoneSource.slice(phoneSource.indexOf('export class ShellPhoneNavigation')).replace('export ', '').replace(/@Trace\s+/g, '');
+const Drawer = new Function('finishesPhonePan', 'Haptics', 'Motion', 'return ' + stripTypeScriptTypes(phoneClass))(
+  finishesPhonePan, {selection() {}}, {
+    drawer: (reduce, _velocity, _width, onFinish) => reduce ? {duration: 0, onFinish} : {duration: 220, curve: 'ease-out', onFinish}
+  });
+
 test('closing the compact drawer with a row under the finger keeps the current page', () => {
-  const methods = ['drawerAcceptsTap', 'endPhonePan'].map(name => formMethods.get(name));
-  const Drawer = new Function('finishesPhonePan', 'Haptics', 'return ' + stripTypeScriptTypes(
-    'class NativeDrawer {\n' + methods.join('\n') + '\n}'))(finishesPhonePan, {selection() {}});
-  const drawer = new Drawer();
-  Object.assign(drawer, {wide: () => false, spacesShown: true, gestureKind: 'close',
-    gestureScope: 'paired', gesturePlace: 4, phoneWidth: 360, drawerWidth: () => 295, drawerTapBlockedUntil: 0,
+  let spacesShown = true;
+  const drawer = new Drawer({wide: () => false, spacesShown: () => spacesShown, setSpacesShown: value => { spacesShown = value; },
     model: {scope: () => 'paired', section: 4}});
+  Object.assign(drawer, {gestureKind: 'close', gestureScope: 'paired', gesturePlace: 4, phoneWidth: 360});
   assert.equal(drawer.drawerAcceptsTap(), false);
   drawer.endPhonePan(-170, -620);
-  assert.equal(drawer.spacesShown, false);
+  assert.equal(spacesShown, false);
   assert.equal(drawer.drawerAcceptsTap(), false);
   // A late click still belongs to the completed drag, even if it reaches the retained row.
-  drawer.spacesShown = true;
+  spacesShown = true;
   assert.equal(drawer.drawerAcceptsTap(), false);
   drawer.drawerTapBlockedUntil = Date.now() - 1;
   assert.equal(drawer.drawerAcceptsTap(), true);
 });
 
 test('Reduce Motion switches a compact drawer directly and retires an older completion', () => {
-  const methods = ['settlePhoneDrawer', 'movePhonePan'].map(name => formMethods.get(name));
-  const motionStub = {
-    drawer: (reduce, _velocity, _width, onFinish) => reduce ? {duration: 0, onFinish} : {duration: 220, curve: 'ease-out', onFinish}
-  };
-  const Drawer = new Function('Curve', 'Motion', 'return ' + stripTypeScriptTypes(
-    'class NativeDrawer {\n' + methods.join('\n') + '\n}'))({EaseOut: 'ease-out'}, motionStub);
-  const drawer = new Drawer();
-  let completion;
-  Object.assign(drawer, {
-    drawerAnimation: 0, drawerMounted: true, spacesShown: false, drawerFraction: 1,
-    environment: {reduceMotion: false}, gestureKind: 'open', drawerWidth: () => 300, drawerFrom: 0,
+  let completion, spacesShown = false;
+  const host = {
+    spacesShown: () => spacesShown, environment: {reduceMotion: false},
     getUIContext: () => ({animateTo(options, update) { completion = options.onFinish; update(); }})
-  });
+  };
+  const drawer = new Drawer(host);
+  Object.assign(drawer, {drawerMounted: true, drawerFraction: 1, gestureKind: 'open', phoneWidth: 366});
   drawer.settlePhoneDrawer(false);
   assert.equal(typeof completion, 'function');
-  drawer.environment.reduceMotion = true;
-  drawer.getUIContext = () => { throw new Error('unexpected native animation'); };
+  host.environment.reduceMotion = true;
+  host.getUIContext = () => { throw new Error('unexpected native animation'); };
   drawer.movePhonePan(120);
   assert.equal(drawer.drawerFraction, 0);
-  drawer.spacesShown = true;
+  spacesShown = true;
   drawer.settlePhoneDrawer(true);
   completion();
   assert.equal(drawer.drawerMounted, true);
   assert.equal(drawer.drawerFraction, 1);
-  drawer.spacesShown = false;
+  spacesShown = false;
   drawer.settlePhoneDrawer(false);
   assert.equal(drawer.drawerMounted, false);
   assert.equal(drawer.drawerFraction, 0);
@@ -804,8 +845,11 @@ test('the long-draft header belongs only to the originating active portrait-phon
 
 test('a foreground appearance change recreates just the retained session header and sibling controls', () => {
   const header = formSource.slice(formSource.indexOf('  @Builder phoneHeader()'), formSource.indexOf('  @Builder compactPlaces()'));
-  assert.match(header,/this\.phoneTop === 'session' \|\| this\.phoneToolParent/);
-  assert.match(header,/ForEach\(\[this\.environment\.dark\],\s*\(dark:boolean\) => \{\s*WithTheme\(\{[^}]*colorMode:dark \? ThemeColorMode\.DARK : ThemeColorMode\.LIGHT[^}]*\}\) \{\s*this\.compactPlaces\(\)\s*\}\s*\},\s*\(dark:boolean\) => String\(dark\)\)/);
+  assert.match(header,/ShellPhonePlaces\(\{[^]*?session: this\.phoneTop === 'session' \|\| !!this\.phoneToolParent, compactPlaces: \(\): void => this\.compactPlaces\(\)/);
+  const navigation = readFileSync(new URL('../entry/src/main/ets/components/ShellNavigationHost.ets', import.meta.url), 'utf8');
+  const places = navigation.slice(navigation.indexOf('export struct ShellPhonePlaces'), navigation.indexOf('export struct ShellPeerSegment'));
+  assert.match(places,/if \(this\.session\)/);
+  assert.match(places,/ForEach\(\[this\.environment\.dark\],\s*\(dark:boolean\) => \{\s*WithTheme\(\{[^}]*colorMode:dark \? ThemeColorMode\.DARK : ThemeColorMode\.LIGHT[^}]*\}\) \{\s*this\.compactPlaces\(\)\s*\}\s*\},\s*\(dark:boolean\) => String\(dark\)\)/);
   // The Navigation owns Files/search/Git, the selected session, and its mounted conversation draft.
   const regular=formSource.match(/if \((!this\.wide\(\) && !this\.floatingProjectHeader[^\n]+)\) this\.phoneHeader\(\)\s*Navigation\(this\.stack\)/)[1];
   const floating=formSource.match(/@Computed get floatingProjectHeader\(\): boolean \{\s*return ([\s\S]+?);\s*\}/)[1];
